@@ -181,6 +181,64 @@ namespace NIST.CVP.ACVTS.Libraries.Crypto.XWing.Tests
             
             Assert.That(decSs, Is.EqualTo(expectedSs), "ss");
         }
+
+// ------------------------- Decapsulation of a modified ciphertext ----------------------------
+
+        // The X-WING encapDecap decapsulation VAL dispositions ModifyctM and ModifyctX flip bit 0 of
+        // ct[0] (ctM) or ct[1088] (ctX) after encapsulation. The expected shared secret is then the
+        // decapsulation of the modified ciphertext, not the shared secret of the encapsulation: for
+        // ctM, ML-KEM decapsulation takes the implicit rejection path (FIPS 203 Algorithm 18); for ctX,
+        // ss_X and the combiner input ct_X change. The expected values were computed with an
+        // independent implementation of FIPS 203, RFC 7748 and draft-connolly-cfrg-xwing-kem, which
+        // also confirmed that the K-PKE re-encryption check fails for every modified ctM below.
+        [Test]
+        [TestCase("7f9c2ba4e88f827d616045507605853ed73b8093f6efbc88eb1a6eacfa66ef26",
+            "3cb1eea988004b93103cfb0aeefd2a686e01fa4a58e8a3639ca8a1e3f9ae57e235b8cc873c23dc62b8d260169afa2f75ab916a58d974918835d25e6a435085b2",
+            0, "0a403cbc6fe416a9d0582a3328819905fb512902a6a52ce32819cf80aaf2a9e8", TestName = "Decapsulation_ModifiedCtM_Test_1")]
+        [TestCase("7f9c2ba4e88f827d616045507605853ed73b8093f6efbc88eb1a6eacfa66ef26",
+            "3cb1eea988004b93103cfb0aeefd2a686e01fa4a58e8a3639ca8a1e3f9ae57e235b8cc873c23dc62b8d260169afa2f75ab916a58d974918835d25e6a435085b2",
+            1088, "db9ca24342c6a43539ec996b6eb8431907cae9e074ba017597e573b74585ed28", TestName = "Decapsulation_ModifiedCtX_Test_1")]
+        [TestCase("badfd6dfaac359a5efbb7bcc4b59d538df9a04302e10c8bc1cbf1a0b3a5120ea",
+            "17cda7cfad765f5623474d368ccca8af0007cd9f5e4c849f167a580b14aabdefaee7eef47cb0fca9767be1fda69419dfb927e9df07348b196691abaeb580b32d",
+            0, "efc46cf033ccd2ca213cf5c9b63fcfb0aed0968ec19ca0e401eb31897b0ee680", TestName = "Decapsulation_ModifiedCtM_Test_2")]
+        [TestCase("badfd6dfaac359a5efbb7bcc4b59d538df9a04302e10c8bc1cbf1a0b3a5120ea",
+            "17cda7cfad765f5623474d368ccca8af0007cd9f5e4c849f167a580b14aabdefaee7eef47cb0fca9767be1fda69419dfb927e9df07348b196691abaeb580b32d",
+            1088, "30b736e505394eb3c86882a50469e1b08dea2f42ae1a69e8dd4e661632827f30", TestName = "Decapsulation_ModifiedCtX_Test_2")]
+        [TestCase("ef58538b8d23f87732ea63b02b4fa0f4873360e2841928cd60dd4cee8cc0d4c9",
+            "22a96188d032675c8ac850933c7aff1533b94c834adbb69c6115bad4692d8619f90b0cdf8a7b9c264029ac185b70b83f2801f2f4b3f70c593ea3aeeb613a7f1b",
+            0, "443c07a4a67db9e11088e5fcd89ab0a7cb60a535a56a8aee38248cee3a44badf", TestName = "Decapsulation_ModifiedCtM_Test_3")]
+        [TestCase("ef58538b8d23f87732ea63b02b4fa0f4873360e2841928cd60dd4cee8cc0d4c9",
+            "22a96188d032675c8ac850933c7aff1533b94c834adbb69c6115bad4692d8619f90b0cdf8a7b9c264029ac185b70b83f2801f2f4b3f70c593ea3aeeb613a7f1b",
+            1088, "fb02db05b27cbe6ee7e7c68ebca22c81f26f66c8f52ed92519ac72e178a1939e", TestName = "Decapsulation_ModifiedCtX_Test_3")]
+        public void ShouldDecapsulateModifiedCiphertextToTheRejectionValue(string seedHex, string eseedHex,
+            int flippedByte, string ssHex)
+        {
+            var seed = new BitString(seedHex).ToBytes();
+            var eseed = new BitString(eseedHex).ToBytes();
+            var expectedSs = new BitString(ssHex).ToBytes();
+            byte[] mlkemSeed = new byte[32];
+            byte[] ekX = new byte[32];
+
+            Array.Copy(eseed, 0, mlkemSeed, 0, 32);
+            Array.Copy(eseed, 32, ekX, 0, 32);
+
+            var shaFactory = new NativeShaFactory();
+            var mlkem = new MLKEMImpl(new MLKEMParameters(MLKEMParameterSet.ML_KEM_768), shaFactory);
+            var xwing = new XWingKEM(mlkem, new XecdhFactory(), shaFactory);
+
+            var (pk, sk) = xwing.GenerateKeyPair(seed);
+            var (ss, ct) = xwing.Encapsulate(pk, ekX, mlkemSeed);
+
+            // Same modification as OracleObserverXWINGDecapCaseGrain
+            ct[flippedByte] ^= 0x01;
+            var decSs = xwing.Decapsulate(ct, sk);
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(decSs, Is.EqualTo(expectedSs), "ss");
+                Assert.That(decSs, Is.Not.EqualTo(ss), "ss of the unmodified ciphertext");
+            });
+        }
     }
 }
 

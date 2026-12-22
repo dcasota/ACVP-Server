@@ -42,7 +42,7 @@ namespace NIST.CVP.ACVTS.Libraries.Orleans.Grains.Pqc
             byte[] mlkemSeed = rand.GetRandomBitString(256).ToBytes();
             byte[] ekX = rand.GetRandomBitString(256).ToBytes();
           
-            var (ss, ctBytes) = xwing.Encapsulate(_param.EncapsulationKey.ToBytes(), ekX, mlkemSeed); 
+            var (_, ctBytes) = xwing.Encapsulate(_param.EncapsulationKey.ToBytes(), ekX, mlkemSeed); 
             
             // Apply Disposition
             switch (_param.Disposition)
@@ -63,6 +63,11 @@ namespace NIST.CVP.ACVTS.Libraries.Orleans.Grains.Pqc
                 default:
                     throw new ArgumentOutOfRangeException(nameof(_param.Disposition), _param.Disposition, "Invalid disposition");
             }
+            
+            // The expected shared secret is the one the decapsulation key yields for the ciphertext as
+            // given to the IUT. For ModifyctM, ML-KEM decapsulation takes the implicit rejection path
+            // (FIPS 203 Algorithm 18); for ModifyctX, both ss_X and the combiner input ct_X change.
+            var ss = xwing.Decapsulate(ctBytes, _param.DecapsulationKey.ToBytes());
             
             await Notify(new XWINGDecapsulationResult
             {
